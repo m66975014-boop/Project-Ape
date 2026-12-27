@@ -15,7 +15,7 @@ canvas{display:block}
 </style>
 </head>
 <body>
-<div id="hud"><strong>PROJECT APE</strong><div>HAUNTED WOODS • PROTOTYPE 0.2</div><div id="status">Tag the red-eyed ape... if you dare.</div></div>
+<div id="hud"><strong>PROJECT APE</strong><div>HAUNTED WOODS • PROTOTYPE 0.3</div><div id="status">Tag the red-eyed ape... if you dare.</div></div>
 <button id="enter">ENTER VR</button>
 <div id="hint">VR: push off the ground, walls and trees with your hands • Right stick: turn<br>Keyboard: WASD move, Space jump, drag or arrows to look</div>
 <script type="module">
@@ -184,7 +184,7 @@ const target=makeBody(redFur,mat(0x5a4a4a),glow(0xff1111),true); target.scale.se
 for(const s of [-1,1]){const a=deco(armGeo,redFur,s*.27,-.35,-.05,target);a.scale.y=.55;a.rotation.z=s*.35;const h=makeHand(s,redFur);h.position.set(s*.37,-.62,-.08);target.add(h);}
 
 // ---------- PHYSICS ----------
-const HEAD_R=.2, BODY_R=.25, BODY_DROP=.6, HAND_R=.07;
+const HEAD_R=.2, BODY_R=.25, BODY_DROP=.36, HAND_R=.07;
 const velocity=V(); let grounded=false;
 // pushes a sphere out of every box, returns the surface direction if it touched one
 const closest=V(), away=V();
