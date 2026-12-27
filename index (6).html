@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>PROJECT APE — The Lab</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#070b0a;font-family:system-ui,Arial;color:#fff}
+#hud{position:fixed;left:12px;top:12px;z-index:5;background:#080a10cc;padding:12px 14px;border:1px solid #6b2b35;border-radius:12px;max-width:290px;line-height:1.35}
+#hud strong{letter-spacing:2px;color:#ff6b6b}
+#status{font-size:13px;color:#d8d8e6;margin-top:5px}
+#enter{position:fixed;right:12px;top:12px;z-index:6;border:0;border-radius:14px;padding:14px 20px;background:#c73545;color:#fff;font-size:17px;font-weight:800}
+#hint{position:fixed;bottom:12px;left:12px;right:12px;text-align:center;font-size:12px;text-shadow:0 2px 4px #000;pointer-events:none}
+canvas{display:block}
+</style>
+</head>
+<body>
+<div id="hud"><strong>PROJECT APE</strong><div>THE LAB • PROTOTYPE 0.7</div><div id="status">Tag the red-eyed ape... if you dare.</div></div>
+<button id="enter">ENTER VR</button>
+<div id="hint">VR: push off the ground, walls and benches with your hands • Hold grip on a wall to climb • Right stick: turn<br>Keyboard: WASD move, Space jump, drag or arrows to look</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+// ---------- SETTINGS (change these!) ----------
+const GRAVITY = 6;        // higher = heavier
+const ARM_LENGTH = 1.2;   // higher = longer monkey arms
+const JUMP_BOOST = 1;     // higher = bigger launches when you push off
+const MAX_SPEED = 7;
+
+const statusEl=document.querySelector('#status'), enterBtn=document.querySelector('#enter');
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const UP=V(0,1,0);
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,200);
+camera.rotation.order='YXZ';
+const rig=new THREE.Group(); scene.add(rig); rig.add(camera);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;
+document.body.appendChild(renderer.domElement);
+
+scene.background=new THREE.Color(0x070b0a);
+scene.fog=new THREE.FogExp2(0x070b0a,.022);
+scene.add(new THREE.HemisphereLight(0xcfe8e0,0x4a524e,1.35));
+
+// ---------- MAP: THE LAB ----------
+const mat=(color,extra={})=>new THREE.MeshLambertMaterial({color,...extra});
+const glow=color=>new THREE.MeshBasicMaterial({color,fog:false});
+const tileA=mat(0x8a9691), tileB=mat(0x5d6864), wallM=mat(0x8fa79c), trim=mat(0x34453f), ceilM=mat(0x49524f);
+const steel=mat(0x9aa6ad), stone=mat(0x6a7078), black=mat(0x0d0d10), hazard=mat(0xd8b21c), blood=mat(0x5a1010);
+const colliders=[];
+function solidBox(x,y,z,sx,sy,sz,m){
+  const o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),m); o.position.set(x,y,z); scene.add(o);
+  colliders.push(new THREE.Box3(V(x-sx/2,y-sy/2,z-sz/2),V(x+sx/2,y+sy/2,z+sz/2)));
+  return o;
+}
+function deco(geo,m,x,y,z,parent=scene){const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);parent.add(o);return o;}
+const box=(sx,sy,sz)=>new THREE.BoxGeometry(sx,sy,sz);
+
+// floor, ceiling and four walls (room is 20 wide, 27 long, 6 tall)
+solidBox(0,-.5,-1.5,22,1,29,tileA);
+for(let x=-9;x<10;x+=2) for(let z=-14;z<12;z+=2) if((x+z+101)%4===0)
+  deco(new THREE.PlaneGeometry(2,2),tileB,x,.005,z).rotation.x=-Math.PI/2;
+solidBox(0,6.5,-1.5,22,1,29,ceilM);
+solidBox(-10.5,3,-1.5,1,6,29,wallM); solidBox(10.5,3,-1.5,1,6,29,wallM);
+solidBox(0,3,-15.5,22,6,1,wallM); solidBox(0,3,12.5,22,6,1,wallM);
+for(const x of [-9.98,9.98]) deco(box(.04,1.1,27),trim,x,.55,-1.5);
+for(const z of [-14.98,11.98]) deco(box(20,1.1,.04),trim,0,.55,z);
+
+// locked blast door with warning stripes
+deco(box(3.4,3.6,.15),steel,0,1.8,-14.95);
+deco(box(.08,3.6,.05),black,0,1.8,-14.85);
+for(let i=0;i<10;i++) deco(box(.36,.3,.05),i%2?black:hazard,-1.62+i*.36,3.75,-14.9);
+deco(new THREE.SphereGeometry(.18,10,8),glow(0xff2222),0,4.3,-14.8);
+
+// lab benches with glowing flasks (climb on them)
+const flask=[0x55ff77,0x44ccff,0xdd55ff].map(c=>glow(c));
+function bench(x,z,w,d){
+  solidBox(x,.5,z,w,1,d,trim); solidBox(x,1.06,z,w+.15,.12,d+.15,steel);
+  for(let i=0;i<3;i++){
+    const fx=x+(i-1)*w*.25, fz=z+(i%2?.2:-.2);
+    deco(new THREE.ConeGeometry(.14,.3,10),flask[i],fx,1.27,fz);
+    deco(new THREE.CylinderGeometry(.04,.04,.16,8),flask[i],fx,1.45,fz);
+  }
+}
+bench(-5,0,3.2,1.3); bench(5,0,3.2,1.3); bench(-5,-4.5,3.2,1.3); bench(5,-4.5,3.2,1.3);
+
+// specimen tanks with something looking out
+const glass=mat(0x55ffaa,{transparent:true,opacity:.28,depthWrite:false});
+const eyes=[];
+for(const [x,z] of [[-8.8,-13],[-6.4,-13.6],[6.4,-13.6],[8.8,-13]]){
+  solidBox(x,.3,z,1.5,.6,1.5,steel); solidBox(x,3.3,z,1.5,.4,1.5,steel);
+  deco(new THREE.CylinderGeometry(.65,.65,2.5,18),glass,x,1.85,z);
+  deco(new THREE.SphereGeometry(.32,10,8),black,x,1.6,z).scale.set(1,1.5,1);
+  const g=new THREE.Group(); g.position.set(x,2,z+.34); scene.add(g);
+  for(const s of [-.1,.1]) deco(new THREE.SphereGeometry(.045,6,6),glow(0xff2222),s,0,0,g);
+  eyes.push(g);
+}
+// empty cages with bars, one operating table
+for(const z of [-9,-2,5]){
+  solidBox(-9,1.9,z,2,.12,2.4,steel);
+  for(let i=0;i<=8;i++) deco(new THREE.CylinderGeometry(.03,.03,1.85,6),black,-8.05,.93,z-1.15+i*.29);
+}
+solidBox(6.5,.45,6,.5,.9,.5,steel); solidBox(6.5,.98,6,1.2,.16,2.6,steel);
+deco(box(.7,.02,.9),blood,6.5,1.07,5.6);
+
+// catwalk and stepping crates along the right wall
+solidBox(8.6,2.8,-5,2.8,.25,9,stone);
+solidBox(8.9,.45,1.6,1.4,.9,1.4,trim); solidBox(8.9,.95,.3,1.4,1.9,1.1,trim);
+// pipes and vents
+for(const [x,y] of [[-9.6,4.2],[9.6,4.8],[-9.6,5.1]]) deco(new THREE.CylinderGeometry(.16,.16,27,10),stone,x,y,-1.5).rotation.x=Math.PI/2;
+for(const [x,z] of [[-4,11.9],[4,11.9]]) for(let i=0;i<4;i++) deco(box(1.6,.08,.08),black,x,3.6+i*.22,z);
+
+// ceiling lights and the red alarm
+const panel=glow(0xdfffee);
+for(const x of [-4.5,4.5]) for(const z of [-10,-2,6]) deco(box(2.2,.06,.6),panel,x,5.96,z);
+const lanterns=[[0,4.6,-12,0xff2222],[-5,4.8,-3,0xbfffe0],[5,4.8,4,0xbfffe0]].map(([x,y,z,c])=>{
+  const l=new THREE.PointLight(c,16,15,1.5); l.position.set(x,y,z); scene.add(l); return l;
+});
+
+// ---------- MONKEY ----------
+const fur=mat(0x6b4a34), skin=mat(0xc49a78), redFur=mat(0x2b2024);
+function makeHand(side,m=skin){
+  const hand=new THREE.Group();
+  deco(new THREE.SphereGeometry(.075,12,10),m,0,0,0,hand).scale.set(1.1,.6,1);
+  hand.fingers=[-1,0,1].map(i=>{            // THREE fingers
+    const base=new THREE.Group(); base.position.set(i*.052,0,-.055); base.rotation.y=-i*.22; hand.add(base);
+    deco(new THREE.CapsuleGeometry(.022,.06,4,8),m,0,0,-.04,base).rotation.x=Math.PI/2;
+    const tip=new THREE.Group(); tip.position.z=-.085; base.add(tip);
+    deco(new THREE.CapsuleGeometry(.019,.045,4,8),m,0,0,-.03,tip).rotation.x=Math.PI/2;
+    base.tip=tip; return base;
+  });
+  return hand;
+}
+function curl(hand,amount){for(const f of hand.fingers){f.rotation.x=-amount*.9;f.tip.rotation.x=-amount*1.1;}}
+const armGeo=new THREE.CylinderGeometry(.05,.065,1,8);
+function stretch(arm,a,b){                  // make an arm reach from a to b
+  const d=b.clone().sub(a), len=d.length()||.001;
+  arm.position.copy(a).addScaledVector(d,.5); arm.scale.set(1,len,1);
+  arm.quaternion.setFromUnitVectors(UP,d.divideScalar(len));
+}
+// origin of the body is the neck; it faces -z
+function makeBody(m,face,eyeColor,withHead){
+  const g=new THREE.Group();
+  deco(new THREE.SphereGeometry(.2,14,12),m,0,-.2,.03,g).scale.set(1,1.15,.8);
+  deco(new THREE.SphereGeometry(.14,12,10),face,0,-.24,-.07,g).scale.set(.9,1.1,.5);
+  if(m===redFur){   // only the red-eyed ape has legs and a tail
+    for(const s of [-1,1]){
+      deco(new THREE.CapsuleGeometry(.065,.18,4,8),m,s*.13,-.45,0,g).rotation.z=s*.35;
+      deco(new THREE.SphereGeometry(.07,10,8),face,s*.19,-.6,-.04,g).scale.set(1,.6,1.4);
+    }
+    const tail=new THREE.CatmullRomCurve3([V(0,-.35,.15),V(0,-.55,.4),V(.05,-.4,.62),V(.12,-.2,.55)]);
+    deco(new THREE.TubeGeometry(tail,20,.035,8),m,0,0,0,g);
+  }
+  if(withHead){
+    const h=new THREE.Group(); h.position.y=.14; g.add(h); g.head=h;
+    deco(new THREE.SphereGeometry(.17,16,12),m,0,0,0,h);
+    deco(new THREE.SphereGeometry(.12,14,10),face,0,-.02,-.09,h).scale.set(1.1,1,.7);
+    deco(new THREE.SphereGeometry(.07,12,10),face,0,-.07,-.16,h).scale.set(1.2,.8,.8);
+    for(const s of [-1,1]){
+      deco(new THREE.SphereGeometry(.07,10,8),face,s*.18,.02,0,h).scale.z=.4;
+      deco(new THREE.SphereGeometry(.024,8,8),eyeColor,s*.05,.03,-.175,h);
+    }
+  }
+  return g;
+}
+
+// you (no head, so it doesn't block your view)
+const myBody=makeBody(fur,skin,black,false); scene.add(myBody);
+const controllers=[0,1].map(i=>{const c=renderer.xr.getController(i);rig.add(c);return c;});
+const hands=[0,1].map(i=>{
+  const h={mesh:makeHand(i?1:-1),arm:new THREE.Mesh(armGeo,fur),pos:V(),touching:false,normal:V(),source:null,side:i?1:-1};
+  scene.add(h.mesh,h.arm);
+  controllers[i].addEventListener('connected',e=>{h.source=e.data;h.side=e.data.handedness==='left'?-1:1;statusEl.textContent='Push the ground with your hands to move!';});
+  controllers[i].addEventListener('disconnected',()=>h.source=null);
+  return h;
+});
+
+// a "reflection" monkey that copies you, so you can see your character
+const mirrorZ=4.5;
+const copy=makeBody(fur,skin,black,true); scene.add(copy);
+const copyHands=[0,1].map(()=>{const h={mesh:makeHand(1),arm:new THREE.Mesh(armGeo,fur)};scene.add(h.mesh,h.arm);return h;});
+solidBox(-1.7,1.1,mirrorZ,.15,2.2,.15,stone); solidBox(1.7,1.1,mirrorZ,.15,2.2,.15,stone); deco(new THREE.BoxGeometry(3.55,.15,.15),stone,0,2.25,mirrorZ);
+
+// the red-eyed ape you chase
+const target=makeBody(redFur,mat(0x5a4a4a),glow(0xff1111),true); target.scale.setScalar(1.6); scene.add(target);
+for(const s of [-1,1]){const a=deco(armGeo,redFur,s*.27,-.35,-.05,target);a.scale.y=.55;a.rotation.z=s*.35;const h=makeHand(s,redFur);h.position.set(s*.37,-.62,-.08);target.add(h);}
+
+// ---------- PHYSICS ----------
+const HEAD_R=.2, BODY_R=.25, BODY_DROP=.36, HAND_R=.07;
+const velocity=V(); let grounded=false;
+// pushes a sphere out of every box, returns the surface direction if it touched one
+const closest=V(), away=V();
+function pushOut(p,r){
+  let hit=null;
+  for(const b of colliders){
+    b.clampPoint(p,closest); away.subVectors(p,closest);
+    const d=away.length();
+    if(d>=r) continue;
+    if(d>1e-6){away.divideScalar(d);p.addScaledVector(away,r-d);}
+    else{ // centre is inside the box: leave by the nearest face
+      let best=1e9;
+      for(const k of ['x','y','z']) for(const [dist,s] of [[p[k]-b.min[k],-1],[b.max[k]-p[k],1]]) if(dist<best){best=dist;away.set(0,0,0)[k]=s;}
+      p.addScaledVector(away,best+r);
+    }
+    hit=away.clone();
+  }
+  return hit;
+}
+// move a sphere from a to b in small steps so it can't pass through walls
+function sweep(a,b,r){
+  const p=a.clone(), n=Math.max(1,Math.ceil(a.distanceTo(b)/(r*.8))), step=b.clone().sub(a).divideScalar(n);
+  let normal=null;
+  for(let i=0;i<n;i++){p.add(step);const h=pushOut(p,r);if(h){normal=h;break;}}
+  return {p,normal};
+}
+const headPos=()=>camera.getWorldPosition(V());
+function moveBody(move){
+  const n=Math.max(1,Math.ceil(move.length()/.1)), step=move.clone().divideScalar(n);
+  grounded=false;
+  for(let i=0;i<n;i++){
+    rig.position.add(step); rig.updateMatrixWorld(true);
+    for(const [drop,r] of [[BODY_DROP,BODY_R],[0,HEAD_R]]){
+      const p=headPos(); p.y-=drop; const before=p.clone();
+      const normal=pushOut(p,r);
+      if(!normal) continue;
+      rig.position.add(p.sub(before)); rig.updateMatrixWorld(true);
+      if(normal.y>.6) grounded=true;
+      const into=velocity.dot(normal); if(into<0) velocity.addScaledVector(normal,-into);
+    }
+  }
+}
+function handTarget(i){
+  const h=hands[i], head=headPos();
+  if(renderer.xr.isPresenting){
+    const real=controllers[i].getWorldPosition(V());
+    return real.sub(head).multiplyScalar(ARM_LENGTH).add(head);
+  }
+  return V(h.side*.28,-.32,-.55).applyQuaternion(camera.quaternion).add(head);
+}
+function physics(dt){
+  const vr=renderer.xr.isPresenting, push=V(), wallHit=V(); let holds=0, hits=0;
+  if(vr) hands.forEach((h,i)=>{
+    if(!h.source) return;
+    const goal=handTarget(i);
+    // how the hand moved compared to your head (used for hitting off walls)
+    const rel=goal.clone().sub(headPos()), stroke=h.rel?rel.clone().sub(h.rel):V(); h.rel=rel;
+    const grip=(h.source.gamepad?.buttons[1]?.value||0)>.5;
+    const near=goal.distanceTo(h.pos)<.8;
+    const climbing=h.touching&&near&&grip&&h.normal.y<=.6;      // holding grip on a wall
+    const planted=h.touching&&near&&h.normal.y>.6&&goal.clone().sub(h.pos).dot(h.normal)<-.005;
+    if(!climbing&&!planted){
+      const {p,normal}=sweep(h.pos.distanceTo(goal)<1?h.pos:goal,goal,HAND_R);
+      h.pos.copy(p); h.touching=!!normal;
+      if(!normal) return;
+      h.normal.copy(normal);
+    }
+    if(h.normal.y>.6||grip){ push.add(h.pos.clone().sub(goal)); holds++; return; }
+    // wall without grip: a fast swipe or slap launches you, but it never holds you
+    const launch=stroke.multiplyScalar(-JUMP_BOOST/dt);
+    launch.addScaledVector(h.normal,-Math.min(0,launch.dot(h.normal))).clampLength(0,MAX_SPEED);
+    if(launch.length()>1){ wallHit.add(launch); hits++; }
+  });
+  if(holds){                       // on the floor, or gripping a wall
+    const before=rig.position.clone();
+    moveBody(push.divideScalar(holds));
+    velocity.copy(rig.position).sub(before).divideScalar(dt).multiplyScalar(JUMP_BOOST).clampLength(0,MAX_SPEED);
+  }else{                           // in the air: gravity
+    if(hits) velocity.copy(wallHit.divideScalar(hits));
+    velocity.y-=GRAVITY*dt;
+    velocity.clampLength(0,15);
+    moveBody(velocity.clone().multiplyScalar(dt));
+    if(grounded){const f=Math.exp(-3*dt);velocity.x*=f;velocity.z*=f;}
+  }
+}
+
+// ---------- CONTROLS ----------
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')e.preventDefault();});
+addEventListener('keyup',e=>keys[e.code]=false);
+let yaw=0,pitch=-.1,turnReady=true;
+renderer.domElement.style.touchAction='none';
+renderer.domElement.addEventListener('pointermove',e=>{
+  if(!e.buttons||renderer.xr.isPresenting)return;
+  yaw-=e.movementX*.005; pitch=THREE.MathUtils.clamp(pitch-e.movementY*.005,-1.4,1.4);
+});
+function desktop(dt){
+  yaw+=((keys.ArrowLeft?1:0)-(keys.ArrowRight?1:0))*dt*1.8;
+  camera.position.set(0,0,0); camera.rotation.set(pitch,yaw,0);
+  const wish=V((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));
+  if(wish.lengthSq()){wish.normalize().applyAxisAngle(UP,yaw);velocity.x=wish.x*4;velocity.z=wish.z*4;}
+  if(keys.Space&&grounded) velocity.y=5;
+}
+function snapTurn(){
+  let x=0;
+  for(const h of hands) if(h.source?.handedness==='right') x=h.source.gamepad?.axes[2]||0;
+  if(Math.abs(x)<.3){turnReady=true;return;}
+  if(!turnReady||Math.abs(x)<.7)return;
+  turnReady=false;
+  const angle=-Math.sign(x)*Math.PI/6, head=headPos();
+  rig.position.sub(head).applyAxisAngle(UP,angle).add(head); rig.rotation.y+=angle;
+  rig.updateMatrixWorld(true);
+  for(const h of hands){h.touching=false;h.rel=null;}
+}
+function spawn(){
+  velocity.set(0,0,0); rig.rotation.set(0,0,0); yaw=0;
+  rig.position.set(0,renderer.xr.isPresenting?0:1,8);
+  rig.updateMatrixWorld(true);
+  for(const h of hands){h.touching=false;h.rel=null;h.pos.set(h.side*.3,.8,7.6);}
+}
+
+// ---------- GAME LOOP ----------
+let tags=0,lastTag=0,time=0;
+function updateMonkeys(){
+  const head=headPos(), q=camera.getWorldQuaternion(new THREE.Quaternion());
+  const facing=new THREE.Euler().setFromQuaternion(q,'YXZ').y;
+  myBody.position.copy(head); myBody.position.y-=.18; myBody.rotation.y=facing;
+  const flip=v=>V(v.x,v.y,2*mirrorZ-v.z);
+  copy.position.copy(flip(myBody.position)); copy.rotation.y=Math.PI-facing;
+  copy.head.rotation.x=new THREE.Euler().setFromQuaternion(q,'YXZ').x;
+  hands.forEach((h,i)=>{
+    if(!renderer.xr.isPresenting) h.pos.copy(handTarget(i));
+    h.mesh.position.copy(h.pos);
+    if(renderer.xr.isPresenting) controllers[i].getWorldQuaternion(h.mesh.quaternion); else h.mesh.quaternion.copy(q);
+    const grip=h.source?.gamepad?.buttons;
+    const amount=grip?Math.max(grip[0]?.value||0,grip[1]?.value||0):0;
+    curl(h.mesh,amount);
+    const shoulder=V(h.side*.17,-.12,0).applyAxisAngle(UP,facing).add(myBody.position);
+    stretch(h.arm,shoulder,h.pos);
+    const c=copyHands[i], e=new THREE.Euler().setFromQuaternion(h.mesh.quaternion,'YXZ');
+    c.mesh.position.copy(flip(h.pos)); c.mesh.rotation.set(e.x,Math.PI-e.y,-e.z,'YXZ'); curl(c.mesh,amount);
+    stretch(c.arm,flip(shoulder),c.mesh.position);
+  });
+}
+function updateWorld(dt){
+  time+=dt;
+  lanterns.forEach((l,i)=>l.intensity=12+Math.sin(time*9+i*3)*3+(Math.random()<.02?-9:0));
+  eyes.forEach((g,i)=>g.visible=Math.sin(time*.7+i*2.3)>-.5);
+  const t=time*.35;
+  target.position.set(-1+Math.sin(t)*6,1.05+Math.abs(Math.sin(time*4))*.12,-10+Math.cos(t*.8)*3);
+  target.rotation.y=Math.atan2(-Math.cos(t)*6,Math.sin(t*.8)*2.4);
+  if(headPos().distanceTo(target.position)<1.3 && time-lastTag>2){
+    lastTag=time; tags++; statusEl.textContent='You tagged the red-eyed ape! • Tags: '+tags;
+  }
+}
+spawn();
+const clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+  const dt=Math.max(.001,Math.min(clock.getDelta(),.05));
+  if(renderer.xr.isPresenting) snapTurn(); else desktop(dt);
+  rig.updateMatrixWorld(true);
+  renderer.xr.updateCamera?.(camera);
+  physics(dt);
+  if(rig.position.y<-10) spawn();
+  updateMonkeys(); updateWorld(dt);
+  renderer.render(scene,camera);
+});
+
+enterBtn.addEventListener('click',async()=>{
+  if(!navigator.xr){statusEl.textContent='WebXR is not available here. Open this page in Meta Quest Browser.';return;}
+  try{
+    if(!await navigator.xr.isSessionSupported('immersive-vr')){statusEl.textContent='VR is not supported by this browser.';return;}
+    const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
+    session.addEventListener('end',()=>{enterBtn.style.display='block';rig.rotation.set(0,0,0);setTimeout(spawn,0);});
+    await renderer.xr.setSession(session);
+    enterBtn.style.display='none'; spawn();
+  }catch(err){statusEl.textContent='Could not start VR: '+err.message;}
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+window.__test={rig,camera,velocity,hands,controllers,renderer,physics,spawn,get grounded(){return grounded}};
+</script>
+</body>
+</html>
